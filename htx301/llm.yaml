@@ -10,32 +10,9 @@ spec:
         - {name: set, resourceClaimTemplateName: htx301}   # one HTX301 set
       containers:
         - name: app
-          image: ubuntu:24.04
-          command:
-            - bash
-            - -ec
-            - |
-              # Skymizer packages (guide 2.3, 4.1, 5); downloads cached in ~/.cache/htx301
-              export DEBIAN_FRONTEND=noninteractive R=https://pkg.skymizer.ai C=$HOME/.cache/htx301
-              mkdir -p $C
-              apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null
-              curl -fsSLo /tmp/repo.deb $R/skymizer-repo_1.1_all.deb && apt-get install -y -qq /tmp/repo.deb >/dev/null
-              apt-get update -qq && apt-get install -y -qq htx301-libpal=0.1.2-1 xthought-runtime=0.6.0-4 >/dev/null
-              # llama.cpp (guide 6.1)
-              L=llamacpp-b10630+s261030-ubuntu24.04-amd64.tar.gz
-              S="0870fca3fd9cbc7133b5caad8c5c0957264ffc2d201d89823a724a9b0f3e7c53  $C/$L"   # release 2026.11 checksum
-              echo "$S" | sha256sum -c --quiet >/dev/null 2>&1 || { curl -fsSLo $C/$L.part $R/engines/$L && mv $C/$L.part $C/$L; }
-              echo "$S" | sha256sum -c --quiet
-              tar -xzf $C/$L -C /opt
-              # llama.cpp server (guide 7.2)
-              exec /opt/llamacpp/bin/llama-server -m /usr/share/xthought/models/stories260k -c 128 --host 0.0.0.0 --port 8000 -fit off --cache-ram 0
+          image: localhost:30002/htx301/llama.cpp:b10630
+          command: [llama-server, -m, /usr/share/xthought/models/stories260k, -c, "128", --host, 0.0.0.0, --port, "8000", -fit, "off", --cache-ram, "0"]
           readinessProbe:
             httpGet: {path: /health, port: 8000}
           resources:
             claims: [{name: set}]
-          env:
-            - {name: HOME, value: /home/<you>}
-          volumeMounts:
-            - {name: home, mountPath: /home/<you>}
-      volumes:
-        - {name: home, hostPath: {path: /home/<you>, type: Directory}}
