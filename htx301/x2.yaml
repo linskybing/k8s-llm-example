@@ -21,7 +21,7 @@ spec:
         - {name: sets, resourceClaimTemplateName: htx301x2}   # two HTX301 sets
       containers:
         - name: app
-          image: ubuntu:24.04
-          command: [bash, -c, "ls -l /dev/htx301_*; cat /var/run/kubernetes.io/dra-device-attributes/*/*/*/skymizer.ai-metadata.json"]
+          image: localhost:30002/htx301/llama.cpp:b10630
+          command: [sh, -c, "ls -l /dev/htx301_*; cat /var/run/kubernetes.io/dra-device-attributes/*/*/*/skymizer.ai-metadata.json"]
           resources:
             claims: [{name: sets}]

@@ -12,12 +12,14 @@ Software and commands follow Skymizer's [Getting Started guide](https://skymizer
 | Allocation unit | one whole set; a set is never shared between pods |
 | Claim template | `htx301` (one set), already in your namespace |
 | Queue | Kueue `default`; at most 2 sets in use cluster-wide; every Job in your namespace is queued |
-| Software | driver `htx301-libpal` 0.1.2, runtime `xthought-runtime` 0.6.0, llama.cpp `b10630+s261030`, vLLM 0.28.0 + `vllm_xthought` 0.3.1 |
-| Model | sample `stories260k` (260k parameters, 128-token context) in the runtime package |
+| Images | in the cluster registry (Harbor, `localhost:30002`), built from [`Dockerfile`](Dockerfile) |
+| | `localhost:30002/htx301/llama.cpp:b10630`: runtime + llama.cpp (`llama-completion`, `llama-server`) |
+| | `localhost:30002/htx301/vllm:0.28.0`: runtime + vLLM + Skymizer's `vllm_xthought` plugin |
+| Software | driver library `htx301-libpal` 0.1.2, runtime `xthought-runtime` 0.6.0 |
+| Model | sample `stories260k` (260k parameters, 128-token context), included in both images |
 
 A pod that receives a set sees only that device node and gets two variables:
 `XTHOUGHT_HTX301_PLATFORM=htx301` (run on the card) and `LISA_HTX301_DEVICE_NAME=/dev/htx301_<n>` (the allocated set).
-Packages and the vLLM environment are installed when the container starts; downloads are cached in `~/.cache/htx301`.
 
 ## 2. Procedure A: run a Job
 
@@ -36,36 +38,11 @@ spec:
         - {name: set, resourceClaimTemplateName: htx301}   # one HTX301 set
       containers:
         - name: app
-          image: ubuntu:24.04
-          command:
-            - bash
-            - -ec
-            - |
-              # Skymizer packages (guide 2.3, 4.1, 5); downloads cached in ~/.cache/htx301
-              export DEBIAN_FRONTEND=noninteractive R=https://pkg.skymizer.ai C=$HOME/.cache/htx301
-              mkdir -p $C
-              apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null
-              curl -fsSLo /tmp/repo.deb $R/skymizer-repo_1.1_all.deb && apt-get install -y -qq /tmp/repo.deb >/dev/null
-              apt-get update -qq && apt-get install -y -qq htx301-libpal=0.1.2-1 xthought-runtime=0.6.0-4 >/dev/null
-              # llama.cpp (guide 6.1)
-              L=llamacpp-b10630+s261030-ubuntu24.04-amd64.tar.gz
-              S="0870fca3fd9cbc7133b5caad8c5c0957264ffc2d201d89823a724a9b0f3e7c53  $C/$L"   # release 2026.11 checksum
-              echo "$S" | sha256sum -c --quiet >/dev/null 2>&1 || { curl -fsSLo $C/$L.part $R/engines/$L && mv $C/$L.part $C/$L; }
-              echo "$S" | sha256sum -c --quiet
-              tar -xzf $C/$L -C /opt
-              # check the set, then run the sample model (guide 7.1)
-              ls -l /dev/htx301_*; env | grep -E 'XTHOUGHT|LISA'
-              /opt/llamacpp/bin/llama-completion -m /usr/share/xthought/models/stories260k -c 128 -n 16 --temp 0 -fit off -p "Once upon a time" 2>/dev/null
+          image: localhost:30002/htx301/llama.cpp:b10630   # Skymizer runtime + llama.cpp (Dockerfile)
+          command: [llama-completion, -m, /usr/share/xthought/models/stories260k, -c, "128", -n, "16", --temp, "0", -fit, "off", -p, Once upon a time]
           resources:
             claims: [{name: set}]
-          env:
-            - {name: HOME, value: /home/<you>}
-          volumeMounts:
-            - {name: home, mountPath: /home/<you>}
-      volumes:
-        - {name: home, hostPath: {path: /home/<you>, type: Directory}}
 EOF
-sed -i "s/<you>/$USER/g" ~/htx301-job.yaml
 ```
 
 Step 2. Submit it to the queue.
@@ -84,10 +61,10 @@ Step 4. Check the allocated set.
 kubectl get resourceclaims -o custom-columns=CLAIM:.metadata.name,SET:.status.allocation.devices.results[*].device
 ```
 
-Step 5. Wait for the Job to finish and read the result. The first run takes about 3 minutes, later runs about 1 minute.
-The last line is ` Once upon a time, there was a little girl named Lily. She loved to play`.
+Step 5. Wait for the Job to finish and read the result (a few seconds once the image is on the node).
+After llama.cpp's load messages the log shows ` Once upon a time, there was a little girl named Lily. She loved to play`.
 ```bash
-kubectl wait --for=condition=complete job/htx301-job --timeout=15m
+kubectl wait --for=condition=complete job/htx301-job --timeout=10m
 kubectl logs job/htx301-job
 ```
 
@@ -113,43 +90,19 @@ spec:
         - {name: set, resourceClaimTemplateName: htx301}   # one HTX301 set
       containers:
         - name: app
-          image: ubuntu:24.04
-          command:
-            - bash
-            - -ec
-            - |
-              # Skymizer packages (guide 2.3, 4.1, 5); downloads cached in ~/.cache/htx301
-              export DEBIAN_FRONTEND=noninteractive R=https://pkg.skymizer.ai C=$HOME/.cache/htx301
-              mkdir -p $C
-              apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null
-              curl -fsSLo /tmp/repo.deb $R/skymizer-repo_1.1_all.deb && apt-get install -y -qq /tmp/repo.deb >/dev/null
-              apt-get update -qq && apt-get install -y -qq htx301-libpal=0.1.2-1 xthought-runtime=0.6.0-4 >/dev/null
-              # llama.cpp (guide 6.1)
-              L=llamacpp-b10630+s261030-ubuntu24.04-amd64.tar.gz
-              S="0870fca3fd9cbc7133b5caad8c5c0957264ffc2d201d89823a724a9b0f3e7c53  $C/$L"   # release 2026.11 checksum
-              echo "$S" | sha256sum -c --quiet >/dev/null 2>&1 || { curl -fsSLo $C/$L.part $R/engines/$L && mv $C/$L.part $C/$L; }
-              echo "$S" | sha256sum -c --quiet
-              tar -xzf $C/$L -C /opt
-              # llama.cpp server (guide 7.2)
-              exec /opt/llamacpp/bin/llama-server -m /usr/share/xthought/models/stories260k -c 128 --host 0.0.0.0 --port 8000 -fit off --cache-ram 0
+          image: localhost:30002/htx301/llama.cpp:b10630
+          command: [llama-server, -m, /usr/share/xthought/models/stories260k, -c, "128", --host, 0.0.0.0, --port, "8000", -fit, "off", --cache-ram, "0"]
           readinessProbe:
             httpGet: {path: /health, port: 8000}
           resources:
             claims: [{name: set}]
-          env:
-            - {name: HOME, value: /home/<you>}
-          volumeMounts:
-            - {name: home, mountPath: /home/<you>}
-      volumes:
-        - {name: home, hostPath: {path: /home/<you>, type: Directory}}
 EOF
-sed -i "s/<you>/$USER/g" ~/htx301-llm.yaml
 ```
 
 Step 2. Submit it and wait until the server is ready (`condition met`).
 ```bash
 kubectl replace --force -f ~/htx301-llm.yaml
-kubectl wait --for=condition=ready pod -l job-name=htx301-llm --timeout=15m
+kubectl wait --for=jsonpath='{.status.ready}'=1 job/htx301-llm --timeout=10m   # also waits while the Job is queued
 ```
 
 Step 3. Send a request.
@@ -183,49 +136,19 @@ spec:
         - {name: set, resourceClaimTemplateName: htx301}   # one HTX301 set
       containers:
         - name: app
-          image: ubuntu:24.04
-          command:
-            - bash
-            - -ec
-            - |
-              # Skymizer packages (guide 2.3, 4.1, 5); downloads cached in ~/.cache/htx301
-              export DEBIAN_FRONTEND=noninteractive R=https://pkg.skymizer.ai C=$HOME/.cache/htx301
-              mkdir -p $C
-              apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null
-              curl -fsSLo /tmp/repo.deb $R/skymizer-repo_1.1_all.deb && apt-get install -y -qq /tmp/repo.deb >/dev/null
-              apt-get update -qq && apt-get install -y -qq htx301-libpal=0.1.2-1 xthought-runtime=0.6.0-4 >/dev/null
-              # vLLM + Skymizer plugin (guide 8.1), built once in ~/.cache/htx301/vllm-env
-              P=$R/pypi/2026.11/packages
-              if [ ! -f $C/vllm-env/.complete ]; then   # an interrupted build is removed and redone
-                rm -rf $C/vllm-env
-                curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=$C/bin sh >/dev/null
-                $C/bin/uv venv -q --python 3.12 $C/vllm-env
-                $C/bin/uv pip install -q -p $C/vllm-env --extra-index-url https://download.pytorch.org/whl/cpu \
-                  --index-strategy unsafe-best-match "vllm @ $P/vllm-0.28.0+cpu-cp38-abi3-manylinux_2_34_x86_64.whl" \
-                  "vllm_xthought @ $P/vllm_xthought-0.3.1.dev0-py3-none-any.whl" \
-                  "lisa_toolchain_runtime @ $P/lisa_toolchain_runtime-0.6.0.post4-cp312-cp312-linux_x86_64.whl"
-                touch $C/vllm-env/.complete
-              fi
-              # vLLM server (guide 8.2)
-              exec $C/vllm-env/bin/vllm serve /usr/share/xthought/models/stories260k --host 0.0.0.0 --port 8000 --max-model-len 128 --no-enable-prefix-caching
+          image: localhost:30002/htx301/vllm:0.28.0   # Skymizer runtime + vLLM + vllm_xthought (Dockerfile)
+          command: [vllm, serve, /usr/share/xthought/models/stories260k, --host, 0.0.0.0, --port, "8000", --max-model-len, "128", --no-enable-prefix-caching]
           readinessProbe:
             httpGet: {path: /health, port: 8000}
           resources:
             claims: [{name: set}]
-          env:
-            - {name: HOME, value: /home/<you>}
-          volumeMounts:
-            - {name: home, mountPath: /home/<you>}
-      volumes:
-        - {name: home, hostPath: {path: /home/<you>, type: Directory}}
 EOF
-sed -i "s/<you>/$USER/g" ~/htx301-vllm.yaml
 ```
 
-Step 2. Submit it and wait until the server is ready. The first run builds `~/.cache/htx301/vllm-env` (about 3 GB, 10 minutes).
+Step 2. Submit it and wait until the server is ready. The first pull of the image (3 GB) takes about a minute.
 ```bash
 kubectl replace --force -f ~/htx301-vllm.yaml
-kubectl wait --for=condition=ready pod -l job-name=htx301-vllm --timeout=30m
+kubectl wait --for=jsonpath='{.status.ready}'=1 job/htx301-vllm --timeout=15m   # also waits while the Job is queued
 ```
 
 Step 3. Send a request. The model name is the model path.
@@ -270,8 +193,8 @@ spec:
         - {name: sets, resourceClaimTemplateName: htx301x2}   # two HTX301 sets
       containers:
         - name: app
-          image: ubuntu:24.04
-          command: [bash, -c, "ls -l /dev/htx301_*; cat /var/run/kubernetes.io/dra-device-attributes/*/*/*/skymizer.ai-metadata.json"]
+          image: localhost:30002/htx301/llama.cpp:b10630
+          command: [sh, -c, "ls -l /dev/htx301_*; cat /var/run/kubernetes.io/dra-device-attributes/*/*/*/skymizer.ai-metadata.json"]
           resources:
             claims: [{name: sets}]
 EOF
@@ -288,7 +211,7 @@ With two sets, `LISA_HTX301_DEVICE_NAME` is not set: pick a device from the list
 
 ## 6. Performance
 
-Measured 2026-12-04 on one set with the sample model (`vllm bench serve`, 16 input and 80 output tokens per request,
+Measured on one set with the sample model (`vllm bench serve`, 16 input and 80 output tokens per request,
 3 runs). "Local" runs the same binaries directly on the node; "k8s" runs them in a pod through this guide's YAML.
 
 | Engine | Concurrency | Local output tok/s | k8s output tok/s | k8s / local |
@@ -305,8 +228,15 @@ The sample model has 260k parameters: these figures show the software stack's pe
 
 ## 7. Reference
 
-Your own models: only models compiled by Skymizer for `xthought-runtime` 0.6.0 run. Copy one to `~/models/<name>` and
-replace the model path in the YAML. The context must not exceed `max_seq_len` in `<model>/loadable/model_params.json`.
+Your own models: only models compiled by Skymizer for `xthought-runtime` 0.6.0 run. Copy one to `~/models/<name>`, mount it
+into the container and pass its path instead of the sample (`-m` for llama.cpp, the first argument of `vllm serve`).
+The context must not exceed `max_seq_len` in `<model>/loadable/model_params.json`.
+```yaml
+          volumeMounts:                          # under the container
+            - {name: models, mountPath: /models, readOnly: true}
+      volumes:                                   # under spec.template.spec
+        - {name: models, hostPath: {path: /home/<you>/models, type: Directory}}
+```
 
 Choose a specific set: add a selector to the request in your own claim template:
 ```yaml
@@ -315,6 +245,8 @@ selectors:
       expression: device.attributes["skymizer.ai"].devNode == "/dev/htx301_300"
 ```
 
+Your own image: extend [`Dockerfile`](Dockerfile); the administrator builds and pushes images to Harbor.
+
 Status commands:
 
 | Question | Command |
@@ -322,6 +254,7 @@ Status commands:
 | Sets in use (of 2) | `kubectl get cq default -o jsonpath='{.status.flavorsUsage[0].resources[?(@.name=="skymizer.ai/htx301")].total}'` |
 | Set health | `kubectl get pod -l job-name=<job> -o jsonpath='{.items[0].status.containerStatuses[0].allocatedResourcesStatus}'` |
 | Set attributes | `kubectl get resourceslices -o yaml` (driver `skymizer.ai`) |
+| Images | `curl -s localhost:30002/api/v2.0/projects/htx301/repositories` |
 | Chip temperature | Prometheus: `node_hwmon_temp_celsius * on(chip) group_left(chip_name) node_hwmon_chip_names{chip_name="htx301"}` |
 
 ## 8. Troubleshooting
@@ -329,7 +262,6 @@ Status commands:
 | Symptom | Cause | Action |
 |---|---|---|
 | Workload not admitted: `insufficient unused quota for skymizer.ai/htx301` | both sets in use | wait, or ask the holder to delete their Job |
+| `ImagePullBackOff` | image name or tag wrong | compare with the Images row of section 1 |
 | Inference hangs about 10 minutes | model compiled for another runtime version, or context above `max_seq_len` | use a matching model and context |
-| `Unknown XTHOUGHT_HTX301_PLATFORM` | image uses the simulator-only `xthought-sdk` | install packages as in the YAML above |
-| `ImportError` naming `libhtxio` or `libxthought` | driver library or runtime missing in the container | install packages as in the YAML above |
 | Server fails to open the device | a set accepts one process at a time | run one server per set |
