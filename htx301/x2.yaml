@@ -1,0 +1,27 @@
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: htx301x2
+spec:
+  spec:
+    devices:
+      requests:
+        - name: sets
+          exactly: {deviceClassName: skymizer.ai, allocationMode: ExactCount, count: 2}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: htx301-x2
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      resourceClaims:
+        - {name: sets, resourceClaimTemplateName: htx301x2}   # two HTX301 sets
+      containers:
+        - name: app
+          image: ubuntu:24.04
+          command: [bash, -c, "ls -l /dev/htx301_*; cat /var/run/kubernetes.io/dra-device-attributes/*/*/*/skymizer.ai-metadata.json"]
+          resources:
+            claims: [{name: sets}]

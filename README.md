@@ -1,11 +1,12 @@
-# n150 + MI210 user guide
+# n150 + MI210 + HTX301 user guide
 
-One Tenstorrent n150 and four AMD MI210s, shared through a queue (like Slurm): **submit -> wait -> run -> delete**.
+One Tenstorrent n150, four AMD MI210s and two Skymizer HTX301 sets, shared through a queue (like Slurm): **submit -> wait -> run -> delete**.
 You have sudo and are cluster-admin: be careful with other people's namespaces.
 
 ```
 n150/       Tenstorrent n150: script, shell, LLM, your own vLLM / SGLang   -> n150/README.md
 mi210/      AMD MI210 x4: script, multi-GPU, LLM, your own vLLM            -> mi210/README.md
+htx301/     Skymizer HTX301 x2 sets: sample model, llama.cpp server, vLLM   -> htx301/README.md
 exporter/   your own metrics exporter                                    -> exporter/README.md
 chat.py     ask any LLM server on port 8000
 ```
@@ -28,9 +29,9 @@ read -s HF_TOKEN && kubectl create secret generic hf-token --from-literal=token=
 Run it again to change the token. Missing secret = LLM pod stuck in `CreateContainerConfigError`.
 
 ## Queue and metrics
-One queue for both cards: a Job waits only for the cards it asks for.
+One queue for all cards: a Job waits only for the cards it asks for.
 ```bash
-kubectl get cq default -o jsonpath='{range .status.flavorsUsage[0].resources[*]}{.name} {.total}{"\n"}{end}' | awk '/chip/{print "n150 free:", 1-$2} /gpu/{print "MI210 free:", 4-$2}'
+kubectl get cq default -o jsonpath='{range .status.flavorsUsage[0].resources[*]}{.name} {.total}{"\n"}{end}' | awk '/chip/{print "n150 free:", 1-$2} /gpu/{print "MI210 free:", 4-$2} /htx301/{print "HTX301 free:", 2-$2}'
 kubectl get workloads            # ADMITTED=True: your Job got its card
 kubectl get --raw /apis/visibility.kueue.x-k8s.io/v1beta2/clusterqueues/default/pendingworkloads   # everyone waiting
 kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090 &   # Prometheus at http://127.0.0.1:9090
